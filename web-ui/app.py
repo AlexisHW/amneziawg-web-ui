@@ -58,7 +58,7 @@ APP_VERSION = os.getenv('APP_VERSION', '1.0.0')
 # Loopback by default so VPN clients can't reach the unauthenticated API (#84)
 WEB_UI_HOST = os.getenv('WEB_UI_HOST', '127.0.0.1')
 # Optional source-address allowlist (comma-separated CIDRs).
-# Empty = no filtering (behaviour identical to before this PR).
+# Empty = no filtering.
 # When set, the real client IP is taken from X-Real-IP / X-Forwarded-For, falling back to REMOTE_ADDR for direct connections.
 def _parse_net_list(raw):
     nets = []

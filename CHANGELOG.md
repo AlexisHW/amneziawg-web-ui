@@ -1,7 +1,7 @@
 # CHANGELOG
 ## Version 1.10.0
 ### Upgrade
-- Base image version bumped to Alpine 3.24 with the latest nginx 1.30.8 (with protection against nginx2root CVE) and OpenSSL 3.5.9 (with brings X25519MLKEM768 TLS 1.3 support). No changes in the app behavior are expected.
+- Base image version bumped to Alpine 3.24 with the latest nginx 1.30.8 (with protection against nginx2root CVE) and OpenSSL 3.5.9 (brings X25519MLKEM768 TLS 1.3 support). No changes in the app behavior are expected.
 
 ## Version 1.9.3
 ### New Features

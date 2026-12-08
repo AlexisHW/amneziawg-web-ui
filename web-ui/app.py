@@ -57,8 +57,22 @@ DEFAULT_DNS = os.getenv('DEFAULT_DNS', '8.8.8.8,1.1.1.1')
 APP_VERSION = os.getenv('APP_VERSION', '1.0.0')
 # Loopback by default so VPN clients can't reach the unauthenticated API (#84)
 WEB_UI_HOST = os.getenv('WEB_UI_HOST', '127.0.0.1')
-# Optional source-address allowlist, for when WEB_UI_HOST isn't loopback
-WEB_UI_ALLOWED_SUBNETS = [ipaddress.ip_network(s.strip()) for s in os.getenv('WEB_UI_ALLOWED_SUBNETS', '').split(',') if s.strip()]
+# Optional source-address allowlist (comma-separated CIDRs).
+# Empty = no filtering (behaviour identical to before this PR).
+# When set, the real client IP is taken from X-Real-IP / X-Forwarded-For, falling back to REMOTE_ADDR for direct connections.
+def _parse_net_list(raw):
+    nets = []
+    for s in raw.split(','):
+        s = s.strip()
+        if not s:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(s, strict=False))
+        except ValueError as e:
+            print(f"WARNING: ignoring invalid subnet '{s}': {e}")
+    return nets
+
+WEB_UI_ALLOWED_SUBNETS = _parse_net_list(os.getenv('WEB_UI_ALLOWED_SUBNETS', ''))
 
 # Parse DNS servers from comma-separated string
 DNS_SERVERS = [dns.strip() for dns in DEFAULT_DNS.split(',') if dns.strip()]
@@ -122,18 +136,59 @@ socketio = SocketIO(
     http_compression=True
 )
 
-def is_allowed_client(remote_addr):
+LOOPBACK_NETS = (
+    ipaddress.ip_network('127.0.0.0/8'),
+    ipaddress.ip_network('::1/128'),
+)
+
+def _is_loopback(addr):
+    return addr is not None and any(addr in net for net in LOOPBACK_NETS)
+
+def _effective_client_ip(environ):
+    """Real client IP behind a trusted reverse proxy.
+    X-Real-IP is set by the proxy itself, so it cannot be spoofed by the client.
+    """
+    for header, src in (('HTTP_X_REAL_IP', 'xri'), ('HTTP_X_FORWARDED_FOR', 'xff')):
+        raw = environ.get(header, '')
+        if not raw:
+            continue
+        candidate = raw.split(',')[-1].strip()
+        try:
+            addr = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        return getattr(addr, 'ipv4_mapped', None) or addr, src
     try:
-        addr = ipaddress.ip_address(remote_addr)
+        addr = ipaddress.ip_address(environ.get('REMOTE_ADDR', ''))
     except ValueError:
+        return None, 'remote'
+    return getattr(addr, 'ipv4_mapped', None) or addr, 'remote'
+
+
+def is_allowed_client(environ):
+    if not WEB_UI_ALLOWED_SUBNETS:
+        return True
+    addr, source = _effective_client_ip(environ)
+
+    # Direct loopback connections (health checks, supervisor, curl inside the container) carry no proxy headers.
+    # Allow them unconditionally.
+    if source == 'remote' and _is_loopback(addr):
+        return True
+
+    if addr is None:
         return False
-    addr = getattr(addr, 'ipv4_mapped', None) or addr
     return any(addr in net for net in WEB_UI_ALLOWED_SUBNETS)
 
 def restrict_clients(wsgi_app):
     def middleware(environ, start_response):
-        if is_allowed_client(environ.get('REMOTE_ADDR', '')):
+        if is_allowed_client(environ):
             return wsgi_app(environ, start_response)
+        addr, source = _effective_client_ip(environ)
+        print(f"403: path={environ.get('PATH_INFO')} "
+              f"remote={environ.get('REMOTE_ADDR')} "
+              f"xri={environ.get('HTTP_X_REAL_IP')} "
+              f"xff={environ.get('HTTP_X_FORWARDED_FOR')} "
+              f"effective={addr} via={source}")
         start_response('403 Forbidden', [('Content-Type', 'text/plain')])
         return [b'Forbidden']
     return middleware

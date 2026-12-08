@@ -1,4 +1,13 @@
 # CHANGELOG
+## Version 1.9.3
+### New Features
+- Added support of access to the app backend from external reverse proxy. This implies exposing of backend 5000 port, so requires limiting access by source IP.
+Use can use either internal nginx or external reverse proxy.
+> Two new variables introduced for external reverse proxy: `WEB_UI_HOST` and `WEB_UI_ALLOWED_SUBNETS`. Check [README.md](README.md).
+When set, the real client IP is taken from X-Real-IP / X-Forwarded-For, falling back to REMOTE_ADDR for direct connections.
+> Use with caution! Don't set `WEB_UI_ALLOWED_SUBNETS = 127.0.0.1/32` because VPN clients in the same container will pass through.
+> If you publish port 5000 outside the container, it's advised to set `WEB_UI_HOST = 0.0.0.0` but limit port publishing to the interface/subnet(s) on te same host or inside your local network!
+
 ## Version 1.9.2
 ### New Features
 - Added DisableCookies param support. (#95)

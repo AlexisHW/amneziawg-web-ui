@@ -1,4 +1,30 @@
 # CHANGELOG
+## Version 1.9.3
+### New Features
+- Added support of access to the app backend from external reverse proxy. This implies exposing of backend 5000 port, so requires limiting access by source IP.
+Use can use either internal nginx or external reverse proxy.
+>Two new variables introduced for external reverse proxy: `WEB_UI_HOST` and `WEB_UI_ALLOWED_SUBNETS`. Check [README.md](README.md).
+When set, the real client IP is taken from X-Real-IP / X-Forwarded-For, falling back to REMOTE_ADDR for direct connections.
+>Use with caution! Don't set `WEB_UI_ALLOWED_SUBNETS = 127.0.0.1/32` because VPN clients in the same container will pass through.
+If you publish port 5000 outside the container, it's advised to set `WEB_UI_HOST = 0.0.0.0` but limit port publishing to the interface/subnet(s) on te same host or inside your local network!
+
+## Version 1.9.2
+### New Features
+- Added DisableCookies param support. (#95)
+> If the setting is enabled on the server level, it's applied to all clients and to the server config.
+> If it's applied on the client config level - it's applied only to a single client. Client can override server setting.
+- New endpoint for DisableCookies management per client.
+
+### Improvements
+- Server blocks can be collapsed. You can click on the server name or an arrow on the right side.
+- Small download client config separate button added.
+- Some UI improvements: fields formatting in server modals.
+- RandomTrailers values are now set to on/off instead of 1/0 and checkbox is unticked by default.
+
+### Fix
+- Logic of S3-S4 fields show/hide updated. (#93)
+- S1-S4 values generator now suggests values only >12.
+- Public IP/Endpoint now shows the custom value if set at server creation, otherwise detected Public IP
 
 ## Version 1.9.1
 ### New Features

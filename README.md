@@ -1,5 +1,8 @@
 # AmneziaWG Web UI
 
+[![Build Status](https://img.shields.io/github/actions/workflow/status/AlexisHW/amneziawg-web-ui/docker.yaml?branch=master&label=build)](https://github.com/AlexisHW/amneziawg-web-ui/actions/workflows/docker.yaml)
+[![GitHub Stars](https://img.shields.io/github/stars/AlexisHW/amneziawg-web-ui?style=social)](https://github.com/AlexisHW/amneziawg-web-ui)
+
 A comprehensive web-based management interface for AmneziaWG VPN servers. This service provides an easy-to-use web UI to create, manage, and monitor WireGuard VPN servers with AmneziaWG's advanced obfuscation features.
 All server configuration is done via web interface or via API endpoints. Providing env variables at docker startup is supported but doesn't make much sense: all settings can be overridden via web interface except for NGINX_PORT.
 
@@ -193,6 +196,10 @@ Content-Type: application/json
 Official docker image repository: https://hub.docker.com/r/alexishw/amneziawg-web-ui
 > [!IMPORTANT]
 > You have to delete `amneziawg-linux-kernel-module` from host before installation of this panel.
+
+| Image | Version | Size | Pulls |
+| :--- | :--- | :--- | :--- |
+| **amneziawg-web-ui** | ![Version](https://img.shields.io/docker/v/alexishw/amneziawg-web-ui?label=version) | ![Size](https://img.shields.io/docker/image-size/alexishw/amneziawg-web-ui?label=size) | ![Pulls](https://img.shields.io/docker/pulls/alexishw/amneziawg-web-ui?label=pulls) |
 
 ### Environment Variables
 

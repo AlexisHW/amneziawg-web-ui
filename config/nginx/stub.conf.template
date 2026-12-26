@@ -1,0 +1,28 @@
+server {
+    listen 443 ssl;
+    http2 on;
+    # listen [::]:443 ssl;  # Uncomment if IPv6 is available in the container
+
+    server_name _;
+    server_tokens off;
+
+    root /var/www/stub;
+    index index.html;
+
+    ssl_certificate __STUB_SSL_CERT__;
+    ssl_certificate_key __STUB_SSL_KEY__;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:STUB_SSL:10m;
+    ssl_session_timeout 10m;
+
+    access_log /var/log/nginx/stub-access.log;
+    error_log /var/log/nginx/stub-error.log;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ /\. {
+        deny all;
+    }
+}

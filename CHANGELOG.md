@@ -1,4 +1,13 @@
 # CHANGELOG
+## Version 1.10.1
+### New Features
+- Added an optional static HTTPS stub page on TCP port 443, enabled with `ENABLE_443_STUB=true` (check [README.md](README.md)).
+- The stub reuses the Let's Encrypt certificate when available and falls back to a self-signed certificate generated at startup.
+- Added a neutral static `config/stub/index.html` landing page with no VPN-related content.
+
+### Fix
+- Imported servers now keep the exported `auto_start` setting instead of always disabling it.
+
 ## Version 1.10.0
 ### Upgrade
 - Base image version bumped to Alpine 3.24 with the latest nginx 1.30.8 (with protection against nginx2root CVE) and OpenSSL 3.5.9 (brings X25519MLKEM768 TLS 1.3 support). No changes in the app behavior are expected.

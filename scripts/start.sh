@@ -34,6 +34,56 @@ fi
 : "${NGINX_PASSWORD:=changeme}"
 htpasswd -bc /etc/nginx/.htpasswd "$NGINX_USER" "$NGINX_PASSWORD"
 
+STUB_CONFIG_FILE="/etc/nginx/http.d/stub.conf"
+STUB_TEMPLATE_FILE="/etc/nginx/http.d/stub.conf.template"
+STUB_CERT_FILE="/etc/nginx/ssl/stub.crt"
+STUB_KEY_FILE="/etc/nginx/ssl/stub.key"
+STUB_REQUESTED=false
+
+render_stub_config() {
+    sed -e "s|__STUB_SSL_CERT__|$1|g" \
+        -e "s|__STUB_SSL_KEY__|$2|g" \
+        "$STUB_TEMPLATE_FILE" > "$STUB_CONFIG_FILE"
+}
+
+STUB_ENABLED=$(echo "${ENABLE_443_STUB:-false}" | tr '[:upper:]' '[:lower:]')
+if [ "$STUB_ENABLED" = "true" ] || [ "$STUB_ENABLED" = "1" ] || [ "$STUB_ENABLED" = "yes" ]; then
+    STUB_REQUESTED=true
+    if [ "$NGINX_PORT" = "443" ]; then
+        echo "ENABLE_443_STUB ignored: NGINX_PORT is already 443"
+        rm -f "$STUB_CONFIG_FILE"
+    elif [ -n "$SSL_DOMAIN" ] && \
+         [ -f "/etc/letsencrypt/live/$SSL_DOMAIN/fullchain.pem" ] && \
+         [ -f "/etc/letsencrypt/live/$SSL_DOMAIN/privkey.pem" ]; then
+        render_stub_config \
+            "/etc/letsencrypt/live/$SSL_DOMAIN/fullchain.pem" \
+            "/etc/letsencrypt/live/$SSL_DOMAIN/privkey.pem"
+        echo "Stub HTML server enabled on port 443 (Let's Encrypt certificate)"
+    elif command -v openssl >/dev/null 2>&1; then
+        mkdir -p /etc/nginx/ssl
+        if [ ! -s "$STUB_CERT_FILE" ] || [ ! -s "$STUB_KEY_FILE" ]; then
+            stub_cert_cn="${SSL_DOMAIN:-localhost}"
+            openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+                -keyout "$STUB_KEY_FILE" -out "$STUB_CERT_FILE" \
+                -subj "/CN=$stub_cert_cn" \
+                -addext "subjectAltName=DNS:$stub_cert_cn" 2>/dev/null
+            chmod 600 "$STUB_KEY_FILE"
+        fi
+        if [ -s "$STUB_CERT_FILE" ] && [ -s "$STUB_KEY_FILE" ]; then
+            render_stub_config "$STUB_CERT_FILE" "$STUB_KEY_FILE"
+            echo "Stub HTML server enabled on port 443 (self-signed certificate)"
+        else
+            echo "ERROR: Unable to generate a self-signed certificate for the stub server; skipping port 443"
+            rm -f "$STUB_CONFIG_FILE"
+        fi
+    else
+        echo "ERROR: ENABLE_443_STUB requires openssl or an existing Let's Encrypt certificate; skipping port 443"
+        rm -f "$STUB_CONFIG_FILE"
+    fi
+else
+    rm -f "$STUB_CONFIG_FILE"
+fi
+
 nginx -t
 
 if [ -n "$SSL_EMAIL" ] && [ "$SSL_DOMAIN" ]; then
@@ -74,6 +124,13 @@ if [ -n "$SSL_EMAIL" ] && [ "$SSL_DOMAIN" ]; then
         if [ $? -eq 0 ]; then
             echo "Cert renewal Cronjob successfully created"
             crontab -l | grep "$croncmd"
+        fi
+
+        if [ "$STUB_REQUESTED" = "true" ] && [ "$NGINX_PORT" != "443" ]; then
+            render_stub_config \
+                "/etc/letsencrypt/live/$SSL_DOMAIN/fullchain.pem" \
+                "/etc/letsencrypt/live/$SSL_DOMAIN/privkey.pem"
+            echo "Stub HTML server switched to Let's Encrypt certificate"
         fi
     fi
     nginx -s quit

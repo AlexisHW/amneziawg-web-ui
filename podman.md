@@ -27,3 +27,12 @@ After=network.target
 [Install]
 WantedBy=default.target
 ```
+
+To enable the static HTTPS stub on TCP port 443, add the following to the `[Container]` section:
+
+```
+Environment=ENABLE_443_STUB=true
+PublishPort=443:443/tcp
+```
+
+If the container drops all capabilities, binding port 443 may also require adding `NET_BIND_SERVICE` to `AddCapability` (or setting `Sysctl=net.ipv4.ip_unprivileged_port_start=0`).

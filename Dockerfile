@@ -23,16 +23,19 @@ RUN apk update && apk add \
     bash \
     iproute2 \
     openresolv \
+    openssl \
     && rm -rf /var/cache/apk/*
 
 RUN pip3 install flask flask_socketio flask-wtf requests python-socketio eventlet --break-system-packages
 
-RUN mkdir -p /app/web-ui /var/log/supervisor /var/log/webui /var/log/amnezia /var/log/nginx /etc/amnezia/amneziawg /etc/letsencrypt /var/www/le
+RUN mkdir -p /app/web-ui /var/log/supervisor /var/log/webui /var/log/amnezia /var/log/nginx /etc/amnezia/amneziawg /etc/letsencrypt /var/www/le /var/www/stub
 
 COPY web-ui /app/web-ui/
 
 RUN mkdir -p /run/nginx
 COPY config/nginx/ /etc/nginx/http.d/
+COPY config/stub/ /var/www/stub/
+RUN chmod -R 755 /var/www/stub
 COPY config/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY config/cli.ini /etc/letsencrypt/cli.ini
 
@@ -41,10 +44,12 @@ RUN chmod +x /app/scripts/*.sh
 
 # Expose default ports
 EXPOSE 80
+EXPOSE 443
 EXPOSE 51820/udp
 
 ENV NGINX_PORT=80
-ENV APP_VERSION=1.10.0
+ENV ENABLE_443_STUB=false
+ENV APP_VERSION=1.10.1
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

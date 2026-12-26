@@ -44,7 +44,7 @@ All server configuration is done via web interface or via API endpoints. Providi
 *   Real-time status updates
 *   Form validation and error handling
 
-**Nginx** (`config/nginx.conf`)
+**Nginx** (`config/nginx/default.conf`)
 
 *   Reverse proxy for Flask application
 *   Static file serving
@@ -218,6 +218,7 @@ Official docker image repository: https://hub.docker.com/r/alexishw/amneziawg-we
 | `SSL_EMAIL` | `-` | Email used to register Let's encrypt account
 | `SSL_DOMAIN` | `-` | Domain used for SSL cert generation by certbot
 | `IP_LIST` | `-` | A list of IP addresses or IP ranges to allow connections from.
+| `ENABLE_443_STUB` | `false` | Serve a static HTTPS stub page on TCP port 443. Public and not covered by basic auth or `IP_LIST`; see [Static HTTPS stub on port 443](#static-https-stub-on-port-443).
 
 ### Docker Compose Example (without SSL support)
 
@@ -321,6 +322,26 @@ If you wish to keep the issued certificate during container recreation, you need
 > [!NOTE]
 > If you enable SSL support and want to have healthcheck continue working properly, you need to provide a https healthcheck URL at docker container start:
 > `--health-cmd='curl -f https://localhost:$NGINX_PORT/status || exit 1'`
+
+## Static HTTPS stub on port 443
+
+You can additionally serve a static landing page on TCP port 443. It is disabled by default; enable it with `ENABLE_443_STUB=true` and publish port 443, for example:
+
+```bash
+docker run -d \
+  ... \
+  -p 443:443/tcp \
+  -e ENABLE_443_STUB=true \
+  ...
+```
+
+The page is served from `/var/www/stub`. The default `index.html` is a neutral static landing page with no VPN-related content; mount a directory over `/var/www/stub` to use your own page.
+
+- If `SSL_DOMAIN` is set and its Let's Encrypt certificate already exists, the stub reuses that certificate.
+- Otherwise a self-signed certificate is generated at startup in `/etc/nginx/ssl/stub.crt` and `/etc/nginx/ssl/stub.key`.
+- The stub listener is public and is not protected by `NGINX_USER`/`NGINX_PASSWORD` or `IP_LIST`.
+- If `NGINX_PORT=443`, the main web UI already occupies port 443 and `ENABLE_443_STUB` is ignored.
+- The stub listens on TCP 443 and can coexist with an AmneziaWG server listening on UDP 443.
 
 ## Protection by IP address
 

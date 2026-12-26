@@ -1634,7 +1634,7 @@ PersistentKeepalive = 25
             "awg2": server_data.get("awg2_enabled", False),
             "awg3": server_data.get("awg3_enabled", False),
             "disable_cookies": server_data.get("disable_cookies", False),
-            "auto_start": False,  # Don't auto-start imported servers
+            "auto_start": server_data.get("auto_start", True),
             "endpoint": server_data.get("endpoint", ""),
         }
 

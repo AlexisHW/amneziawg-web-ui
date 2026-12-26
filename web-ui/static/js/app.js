@@ -1193,12 +1193,13 @@ class AmneziaApp {
                             </div>
                             <div class="flex flex-col">
                                 <div class="flex items-center space-x-2">
-                                    <span class="font-medium">${client.name}</span>
+                                    <span class="font-medium">${this.escapeHtml(client.name)}</span>
                                     <span class="text-sm text-gray-600 ml-2">${client.client_ip}</span>
                                     ${hasISettings ? '<span class="text-xs bg-purple-100 text-purple-800 px-2 py-1 rounded-full ml-2">I1-5</span>' : ''}
                                     ${statusBadge}
                                     ${suspendDateHtml}
                                 </div>
+                                ${client.comment ? `<div class="text-xs text-gray-500 mt-1 break-words">${this.escapeHtml(client.comment)}</div>` : ''}
                                 <div class="flex items-center space-x-4 mt-1">
                                     <span class="text-xs text-gray-500 client-traffic">
                                         🔽 ${clientData.received} &nbsp; 🔼 ${clientData.sent}
@@ -1231,7 +1232,7 @@ class AmneziaApp {
                                 </svg>
                                 Edit
                             </button>
-                            <button onclick="amneziaApp.showClientQRCode('${serverId}', '${client.id}', '${this.escapeJSString(client.name)}')"
+                            <button onclick="amneziaApp.showClientQRCode('${serverId}', '${client.id}')"
                                     class="bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 shadow hover:shadow-md flex items-center"
                                     title="Show Config & QR Code">
                                 <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1323,6 +1324,7 @@ class AmneziaApp {
 
         // Get current allowed_ips value
         const allowedIpsValue = client && client.allowed_ips ? client.allowed_ips : '0.0.0.0/0, ::/0';
+        const clientComment = client && client.comment ? client.comment : '';
         
         // Format created_at if it exists
         let created_at_html = '';
@@ -1383,10 +1385,18 @@ class AmneziaApp {
                                 <label for="clientName" class="block text-sm font-medium text-gray-700 mb-2">
                                     Client Name
                                 </label>
-                                <input type="text" id="clientName" value="${clientName}"
-                                    class="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200 ${isEditMode ? 'bg-gray-100 cursor-not-allowed' : ''}"
-                                    ${isEditMode ? 'readonly' : ''}
+                                <input type="text" id="clientName" value="${this.escapeAttr(clientName)}"
+                                    class="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
                                     required>
+                            </div>
+
+                            <div>
+                                <label for="clientComment" class="block text-sm font-medium text-gray-700 mb-2">
+                                    Comment
+                                </label>
+                                <input type="text" id="clientComment" value="${this.escapeAttr(clientComment)}"
+                                    class="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
+                                    placeholder="Optional comment">
                             </div>
 
                             <!-- AllowedIPs Field -->
@@ -1575,6 +1585,7 @@ class AmneziaApp {
         const serverId = document.getElementById('serverId').value;
         const clientId = document.getElementById('clientId').value;
         const clientName = document.getElementById('clientName').value.trim();
+        const clientComment = document.getElementById('clientComment').value.trim();
         const applyISettings = document.getElementById('applyISettings').checked;
         const allowedIps = document.getElementById('allowedIps').value.trim();
         
@@ -1585,6 +1596,7 @@ class AmneziaApp {
 
         const data = {
             name: clientName,
+            comment: clientComment,
             apply_i_settings: applyISettings,
             allowed_ips: allowedIps || '0.0.0.0/0, ::/0'
         };
@@ -1610,16 +1622,36 @@ class AmneziaApp {
         
         // Update existing client
         if (clientId) {
-            const allowedIpsData = {
-                allowed_ips: allowedIps || '0.0.0.0/0, ::/0'
-            };
-            
-            fetch(`/api/servers/${serverId}/clients/${clientId}/allowed-ips`, {
+            fetch(`/api/servers/${serverId}/clients/${clientId}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(allowedIpsData)
+                body: JSON.stringify({
+                    name: clientName,
+                    comment: clientComment
+                })
+            })
+            .then(response => {
+                if (!response.ok) {
+                    return response.json().then(err => {
+                        throw new Error(err.error || 'Failed to update client');
+                    });
+                }
+                return response.json();
+            })
+            .then(() => {
+                const allowedIpsData = {
+                    allowed_ips: allowedIps || '0.0.0.0/0, ::/0'
+                };
+
+                return fetch(`/api/servers/${serverId}/clients/${clientId}/allowed-ips`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(allowedIpsData)
+                });
             })
             .then(response => {
                 if (!response.ok) {
@@ -1834,15 +1866,19 @@ class AmneziaApp {
         window.open(`/api/servers/${serverId}/clients/${clientId}/config`, '_blank');
     }
 
-    showClientQRCode(serverId, clientId, clientName) {
-        const server = this.servers.find(s => s.id === serverId);
+    showClientQRCode(serverId, clientId, clientName = null) {
+        const server = this.servers?.find(s => s.id === serverId);
+        const client = server?.clients?.find(c => c.id === clientId);
+        const resolvedClientName = client ? client.name : (clientName || clientId);
+        const clientNameJs = this.escapeJSString(resolvedClientName);
         const serverName = server ? server.name : serverId;
+        const serverNameJs = this.escapeJSString(serverName);
         const modalHtml = `
             <div id="qrModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50 flex items-center justify-center">
                 <div class="relative p-8 border w-11/12 md:w-3/4 lg:w-2/3 xl:w-1/2 shadow-2xl rounded-2xl bg-white">
                     <div class="flex flex-col">
                         <div class="flex justify-between items-center w-full mb-6">
-                            <h3 class="text-xl font-bold text-gray-900">QR Code for ${clientName}</h3>
+                            <h3 class="text-xl font-bold text-gray-900">QR Code for ${this.escapeHtml(resolvedClientName)}</h3>
                             <button onclick="amneziaApp.closeQRModal()"
                                     class="text-gray-400 hover:text-gray-600 transition-colors duration-200 p-1 rounded-full hover:bg-gray-100">
                                 <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1891,7 +1927,7 @@ class AmneziaApp {
                                 </div>
                                 <!-- Download QR Code button outside the box -->
                                 <div class="mt-4 text-center">
-                                    <button onclick="amneziaApp.downloadQRCode('${clientName}', '${serverName}')"
+                                    <button onclick="amneziaApp.downloadQRCode('${clientNameJs}', '${serverNameJs}')"
                                             id="downloadQRBtn"
                                             class="inline-flex items-center bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 shadow hover:shadow-lg transform hover:-translate-y-0.5">
                                         <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1962,7 +1998,7 @@ class AmneziaApp {
         // Store references
         this.qrServerId = serverId;
         this.qrClientId = clientId;
-        this.qrClientName = clientName;
+        this.qrClientName = resolvedClientName;
 
         // Fetch client config and generate QR code
         this.fetchAndGenerateQRCode();
@@ -2637,6 +2673,14 @@ class AmneziaApp {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    escapeAttr(text) {
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
     }
 
     reloadCurrentLog() {

@@ -611,7 +611,7 @@ KeepaliveTimeout = {obfuscation_params['KeepaliveTimeout']}
         self.save_config()
         return True
 
-    def add_wireguard_client(self, server_id, client_name, apply_i_settings=False, i_settings=None, allowed_ips=None):
+    def add_wireguard_client(self, server_id, client_name, apply_i_settings=False, i_settings=None, allowed_ips=None, comment=""):
         """Add a client to a WireGuard server with optional I-settings and custom AllowedIPs"""
         server = next((s for s in self.config['servers'] if s['id'] == server_id), None)
         if not server:
@@ -672,7 +672,8 @@ KeepaliveTimeout = {obfuscation_params['KeepaliveTimeout']}
             "awg2_enabled": server.get("awg2_enabled", False),
             "awg3_enabled": server.get("awg3_enabled", False),
             "disable_cookies": None,   # None = inherit from server; True/False = explicit override
-            "allowed_ips": client_allowed_ips  # Store client-side AllowedIPs
+            "allowed_ips": client_allowed_ips,  # Store client-side AllowedIPs
+            "comment": str(comment or "").strip()
         }
 
         # Add client to server config (server-side peer config uses only client IP)
@@ -786,7 +787,12 @@ AllowedIPs = {server_peer_allowed_ips}
             config = f"""# AmneziaWG Client Configuration
 # Server: {server['name']}
 # Client: {client_config['name']}
-# Generated: {time.ctime(client_config['created_at'])}
+"""
+            comment = (client_config.get('comment') or '').strip()
+            if comment:
+                for line in comment.splitlines():
+                    config += f"# Comment: {line}\n"
+            config += f"""# Generated: {time.ctime(client_config['created_at'])}
 # Server Endpoint: {endpoint}:{server['port']}
 """
 
@@ -857,6 +863,76 @@ AllowedIPs = {allowed_ips}
 PersistentKeepalive = 25
 """
         return config
+
+    def rename_client_in_peer_config(self, config_path, client, new_name):
+        """Update the '# Client:' marker for the peer block matching the client's public key"""
+        if not os.path.exists(config_path):
+            return False
+
+        with open(config_path, 'r') as f:
+            lines = f.readlines()
+
+        pubkey_line = f"PublicKey = {client['client_public_key']}"
+        marker_indices = [
+            i for i, line in enumerate(lines)
+            if line.strip().startswith("# Client:")
+        ]
+
+        for pos, start in enumerate(marker_indices):
+            end = marker_indices[pos + 1] if pos + 1 < len(marker_indices) else len(lines)
+            if any(line.strip() == pubkey_line for line in lines[start:end]):
+                marker = lines[start]
+                indent = marker[:len(marker) - len(marker.lstrip())]
+                newline = "\n" if marker.endswith("\n") else ""
+                lines[start] = f"{indent}# Client: {new_name}{newline}"
+                with open(config_path, 'w') as f:
+                    f.writelines(lines)
+                return True
+
+        return False
+
+    def update_client_details(self, server_id, client_id, name=None, comment=None):
+        """Update client name and/or comment, keeping config files and state in sync"""
+        server = next((s for s in self.config['servers'] if s['id'] == server_id), None)
+        if not server:
+            return None, "Server not found"
+
+        client = next((c for c in server["clients"] if c["id"] == client_id), None)
+        if not client:
+            return None, "Client not found"
+
+        if name is not None:
+            new_name = str(name).strip()
+            if not new_name:
+                return None, "Client name cannot be empty"
+            if "\n" in new_name or "\r" in new_name:
+                return None, "Client name cannot contain line breaks"
+        else:
+            new_name = client.get("name", "")
+
+        if comment is not None:
+            new_comment = str(comment).strip()
+        else:
+            new_comment = client.get("comment", "")
+
+        old_name = client.get("name", "")
+        name_changed = new_name != old_name
+
+        client["name"] = new_name
+        client["comment"] = new_comment
+        if client_id in self.config["clients"]:
+            self.config["clients"][client_id]["name"] = new_name
+            self.config["clients"][client_id]["comment"] = new_comment
+
+        if name_changed:
+            self.rename_client_in_peer_config(server["config_path"], client, new_name)
+            suspended_path = os.path.join(WIREGUARD_CONFIG_DIR, 'suspended', f"{client_id}.conf")
+            if os.path.exists(suspended_path):
+                self.rename_client_in_peer_config(suspended_path, client, new_name)
+
+        self.save_config()
+        config_content = self.generate_wireguard_client_config(server, client, include_comments=True)
+        return client, config_content
 
     def update_client_allowed_ips(self, server_id, client_id, allowed_ips):
         """Update client AllowedIPs setting"""
@@ -1487,6 +1563,7 @@ PersistentKeepalive = 25
         for client in server.get("clients", []):
             client_export = {
                 "name": client["name"],
+                "comment": client.get("comment", ""),
                 "client_ip": client["client_ip"],
                 "client_private_key": client.get("client_private_key", ""),
                 "client_public_key": client.get("client_public_key", ""),
@@ -1536,6 +1613,7 @@ PersistentKeepalive = 25
             },
             "client": {
                 "name": client["name"],
+                "comment": client.get("comment", ""),
                 "client_ip": client["client_ip"],
                 "client_private_key": client.get("client_private_key", ""),
                 "client_public_key": client.get("client_public_key", ""),
@@ -1589,6 +1667,7 @@ PersistentKeepalive = 25
             for client in server.get("clients", []):
                 client_export = {
                     "name": client["name"],
+                    "comment": client.get("comment", ""),
                     "client_ip": client["client_ip"],
                     "client_private_key": client.get("client_private_key", ""),
                     "client_public_key": client.get("client_public_key", ""),
@@ -1697,6 +1776,7 @@ PersistentKeepalive = 25
         client_config = {
             "id": client_id,
             "name": client_name,
+            "comment": str(client_data.get("comment") or "").strip(),
             "server_id": server_id,
             "server_name": server["name"],
             "status": client_data.get("status", "active"),
@@ -1808,8 +1888,9 @@ def add_client(server_id):
     apply_i_settings = data.get('apply_i_settings', False)
     i_settings = data.get('i_settings', {})
     allowed_ips = data.get('allowed_ips', '0.0.0.0/0, ::/0')
+    comment = data.get('comment', '')
 
-    result = amnezia_manager.add_wireguard_client(server_id, client_name, apply_i_settings, i_settings, allowed_ips)
+    result = amnezia_manager.add_wireguard_client(server_id, client_name, apply_i_settings, i_settings, allowed_ips, comment)
     if result:
         client_config, config_content = result
         return jsonify({
@@ -1823,6 +1904,22 @@ def delete_client(server_id, client_id):
     if amnezia_manager.delete_client(server_id, client_id):
         return jsonify({"status": "deleted", "client_id": client_id})
     return jsonify({"error": "Client not found"}), 404
+
+@app.route('/api/servers/<server_id>/clients/<client_id>', methods=['PUT'])
+def update_client_details(server_id, client_id):
+    data = request.json or {}
+    name = data.get('name')
+    comment = data.get('comment')
+
+    client, result = amnezia_manager.update_client_details(server_id, client_id, name, comment)
+    if client:
+        return jsonify({
+            "client": client,
+            "config": result
+        })
+    if result in ("Server not found", "Client not found"):
+        return jsonify({"error": result}), 404
+    return jsonify({"error": result}), 400
 
 @app.route('/api/servers/<server_id>/clients/<client_id>/allowed-ips', methods=['PUT'])
 def update_client_allowed_ips(server_id, client_id):

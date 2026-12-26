@@ -3,7 +3,8 @@
 ### New Features
 - Added an optional static HTTPS stub page on TCP port 443, enabled with `ENABLE_443_STUB=true` (check [README.md](README.md)).
 - The stub reuses the Let's Encrypt certificate when available and falls back to a self-signed certificate generated at startup.
-- Added a neutral static `config/stub/index.html` landing page with no VPN-related content.
+- Added a neutral content static `config/stub/index.html` landing page.
+- Added an optional client comment field and made client names editable from the `Edit` dialog. Renaming updates server and suspended config markers and generated client configs; comments are preserved in exports/imports.
 
 ### Fix
 - Imported servers now keep the exported `auto_start` setting instead of always disabling it.

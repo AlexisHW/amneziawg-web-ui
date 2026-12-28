@@ -1,0 +1,37 @@
+# Settings come from .env, see .env.example.
+# For additions such as HTTPS or more ports, use docker-compose.override.yml, which git ignores.
+services:
+  amnezia-web-ui:
+    image: amneziawg-server:latest
+    container_name: amnezia-web-ui
+    build:
+      context: .
+      args:          # set by update.sh, otherwise the versions in the Dockerfile
+        - AWG_GO_REF
+        - AWG_TOOLS_REF
+    ports:
+      - "${PANEL_PORT:-8080}:${PANEL_PORT:-8080}/tcp"
+      - "${VPN_PORTS:-51820}:${VPN_PORTS:-51820}/udp"
+    environment:
+      NGINX_PORT: ${PANEL_PORT:-8080}
+      NGINX_USER: ${NGINX_USER:-admin}
+      NGINX_PASSWORD: ${NGINX_PASSWORD:?set it in .env}
+      AUTO_START_SERVERS: ${AUTO_START_SERVERS:-true}
+      DEFAULT_MTU: ${DEFAULT_MTU:-1280}
+      SESSION_DAYS: ${SESSION_DAYS:-90}
+      UPDATE_CHECK: ${UPDATE_CHECK:-true}
+      IP_LOOKUP: ${IP_LOOKUP:-true}
+    volumes:
+      - ${DATA_DIR:-./data}:/etc/amnezia
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    devices:
+      - /dev/net/tun
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv6.conf.all.forwarding=1
+      - net.ipv6.conf.default.forwarding=1
+    restart: unless-stopped

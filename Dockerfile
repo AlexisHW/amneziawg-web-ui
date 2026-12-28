@@ -1,7 +1,10 @@
 FROM golang:alpine AS builder
+# Tags to build. update.sh passes the newest ones; the panel shows when they are outdated.
+ARG AWG_GO_REF=v3.1.20261221
+ARG AWG_TOOLS_REF=v3.1.20260812
 RUN apk add --no-cache git make gcc musl-dev linux-headers
-RUN git clone https://github.com/amnezia-vpn/amneziawg-go.git && cd amneziawg-go && make && make install
-RUN git clone https://github.com/amnezia-vpn/amneziawg-tools.git && cd amneziawg-tools/src && make && make WITH_WGQUICK=yes install
+RUN git clone --depth 1 --branch "$AWG_GO_REF" https://github.com/amnezia-vpn/amneziawg-go.git && cd amneziawg-go && make && make install
+RUN git clone --depth 1 --branch "$AWG_TOOLS_REF" https://github.com/amnezia-vpn/amneziawg-tools.git && cd amneziawg-tools/src && make && make WITH_WGQUICK=yes install
 
 FROM alpine:3.24
 
@@ -15,7 +18,6 @@ RUN apk update && apk add \
     nginx \
     supervisor \
     curl \
-    apache2-utils \
     certbot \
     certbot-nginx \
     iptables \
@@ -49,7 +51,7 @@ EXPOSE 51820/udp
 
 ENV NGINX_PORT=80
 ENV ENABLE_443_STUB=false
-ENV APP_VERSION=1.10.1
+ENV APP_VERSION=2.0.0
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

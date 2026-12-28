@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Sign in · AmneziaWG</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset_url('icons/favicon.svg') }}">
+    <link rel="apple-touch-icon" href="{{ asset_url('icons/apple-touch-icon.png') }}">
+    <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');</script>
+    <link rel="stylesheet" href="{{ asset_url('css/style.css') }}">
+</head>
+<body class="login-page">
+    <form class="card login" method="post" action="/login">
+        <h1>AmneziaWG</h1>
+        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <label class="field">Username
+            <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+        </label>
+        <label class="field">Password
+            <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn primary">Sign in</button>
+    </form>
+</body>
+</html>

@@ -9,10 +9,17 @@ import random
 import requests
 from flask import Flask, render_template, request, jsonify, send_file, send_from_directory
 from flask_socketio import SocketIO
+from eventlet import tpool
+import signal
 import threading
 import time
 import ipaddress
 import datetime
+
+import auth
+import netinfo
+from stats import RANGES, TrafficStats, human_bytes
+from updates import UpdateChecker
 
 # Get the absolute path to the current directory
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -82,6 +89,7 @@ WEB_UI_PORT = 5000
 CONFIG_DIR = '/etc/amnezia'
 WIREGUARD_CONFIG_DIR = os.path.join(CONFIG_DIR, 'amneziawg')
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'web_config.json')
+TRAFFIC_DB = os.path.join(CONFIG_DIR, 'traffic.db')
 PUBLIC_IP_SERVICE = 'http://ifconfig.me'
 ENABLE_OBFUSCATION = True
 
@@ -124,7 +132,7 @@ app = Flask(__name__,
     template_folder=TEMPLATE_DIR,
     static_folder=STATIC_DIR
 )
-app.secret_key = os.urandom(24)
+is_signed_in = auth.init_app(app, CONFIG_DIR)
 socketio = SocketIO(
     app,
     async_mode='eventlet',
@@ -203,6 +211,7 @@ class AmneziaManager:
         self.ensure_directories()
         self.public_ip = self.detect_public_ip()
         self.traffic_update_interval = 5  # Update every 5 seconds
+        self.stats = TrafficStats(TRAFFIC_DB, self.dump_interface)
 
         # Auto-start servers based on environment variable
         if AUTO_START_SERVERS:
@@ -1338,192 +1347,54 @@ PersistentKeepalive = 25
                     client_copy['status'] = 'active'
             return clients
 
+    def dump_interface(self, interface):
+        """Machine-readable peer state, or None when the interface is down"""
+        result = subprocess.run(["/usr/bin/awg", "show", interface, "dump"], capture_output=True, text=True)
+        return result.stdout if result.returncode == 0 else None
+
     def get_peer_traffic_for_server(self, server_id):
-        server = next((s for s in self.config['servers'] if s['id'] == server_id), None)
-        if not server:
-            return None
-
-        interface = server['interface']
-        output = self.execute_command(f"/usr/bin/awg show {interface}")
-        if not output:
-            return None
-
-        # Parse output to get traffic and handshake per peer public key
-        peer_data = {}
-
-        lines = output.splitlines()
-        current_peer = None
-        i = 0
-        while i < len(lines):
-            line = lines[i].strip()
-            
-            if line.startswith("peer:"):
-                current_peer = line.split("peer:")[1].strip()
-                peer_data[current_peer] = {
-                    "received": "0 B",
-                    "sent": "0 B",
-                    "last_handshake": "Never",
-                    "endpoint": "",
-                    "latest_handshake_epoch": 0
-                }
-            
-            elif line.startswith("transfer:") and current_peer:
-                # transfer: 1.39 MiB received, 6.59 MiB sent
-                transfer_line = line[len("transfer:"):].strip()
-                parts = transfer_line.split(',')
-                received = parts[0].strip() if len(parts) > 0 else "0 B"
-                sent = parts[1].strip() if len(parts) > 1 else "0 B"
-                
-                if current_peer in peer_data:
-                    peer_data[current_peer]["received"] = received
-                    peer_data[current_peer]["sent"] = sent
-            
-            elif line.startswith("endpoint:") and current_peer:
-                endpoint = line.split("endpoint:")[1].strip()
-                if current_peer in peer_data:
-                    peer_data[current_peer]["endpoint"] = endpoint
-            
-            elif line.startswith("allowed ips:") and current_peer:
-                allowed_ips = line.split("allowed ips:")[1].strip()
-                if current_peer in peer_data:
-                    peer_data[current_peer]["allowed_ips"] = allowed_ips
-            
-            elif line.startswith("latest handshake:") and current_peer:
-                # latest handshake: 1 minute, 23 seconds ago
-                # or: latest handshake: 5 hours, 12 minutes ago
-                # or: latest handshake: 2 days, 3 hours ago
-                handshake_line = line[len("latest handshake:"):].strip()
-                
-                if current_peer in peer_data:
-                    peer_data[current_peer]["last_handshake"] = handshake_line
-                    
-                    # Also parse to epoch seconds if available
-                    try:
-                        # Try to get raw handshake time (might be in different format)
-                        if handshake_line != "Never":
-                            # Parse relative time to approximate epoch
-                            import re
-                            import time
-                            
-                            total_seconds = 0
-                            # Parse format like "1 minute, 23 seconds ago"
-                            parts = handshake_line.replace(' ago', '').split(', ')
-                            for part in parts:
-                                match = re.match(r'(\d+)\s+(\w+)', part)
-                                if match:
-                                    value = int(match.group(1))
-                                    unit = match.group(2)
-                                    if unit.startswith('second'):
-                                        total_seconds += value
-                                    elif unit.startswith('minute'):
-                                        total_seconds += value * 60
-                                    elif unit.startswith('hour'):
-                                        total_seconds += value * 3600
-                                    elif unit.startswith('day'):
-                                        total_seconds += value * 86400
-                            
-                            peer_data[current_peer]["latest_handshake_epoch"] = time.time() - total_seconds
-                    except:
-                        peer_data[current_peer]["latest_handshake_epoch"] = 0
-            
-            i += 1
-
-        # Map data to clients by matching public keys
-        clients_data = {}
-        for client_id, client in self.config["clients"].items():
-            if client.get("server_id") == server_id:
-                pubkey = client.get("client_public_key")
-                if pubkey in peer_data:
-                    clients_data[client_id] = {
-                        "received": peer_data[pubkey]["received"],
-                        "sent": peer_data[pubkey]["sent"],
-                        "last_handshake": peer_data[pubkey]["last_handshake"],
-                        "endpoint": peer_data[pubkey]["endpoint"]
-                    }
-                else:
-                    clients_data[client_id] = {
-                        "received": "0 B",
-                        "sent": "0 B",
-                        "last_handshake": "Never",
-                        "endpoint": ""
-                    }
-
-        return clients_data
-    
-    def get_server_interface_traffic(self, interface_name):
-        """Get RX/TX traffic for a server interface using ifconfig"""
-        try:
-            result = self.execute_command(f"ifconfig {interface_name}")
-            if not result:
-                return None
-            
-            rx_bytes = "0 B"
-            tx_bytes = "0 B"
-            
-            lines = result.split('\n')
-            for line in lines:
-                line = line.strip()
-                
-                if 'RX bytes:' in line:
-                    import re
-                    match = re.search(r'RX bytes:\d+\s+\(([^)]+)\)', line)
-                    if match:
-                        rx_bytes = match.group(1).strip()
-                
-                if 'TX bytes:' in line:
-                    import re
-                    match = re.search(r'TX bytes:\d+\s+\(([^)]+)\)', line)
-                    if match:
-                        tx_bytes = match.group(1).strip()
-            
-            return {
-                "rx": rx_bytes,
-                "tx": tx_bytes
-            }
-        except Exception as e:
-            print(f"Error getting interface traffic for {interface_name}: {e}")
-            return None
+        """Per-client traffic and online status, from the client's side"""
+        if server_id not in self.stats.snapshot:
+            self.stats.sample(self.config['servers'])
+        return self.stats.snapshot.get(server_id)
 
     def get_all_servers_traffic(self):
-        """Get interface traffic for all servers"""
+        """Traffic of each server: the sum over its clients, from the clients' side"""
         servers_traffic = {}
-        for server in self.config['servers']:
-            interface = server.get('interface')
-            if interface:
-                traffic = self.get_server_interface_traffic(interface)
-                if traffic:
-                    servers_traffic[server['id']] = traffic
+        for server_id, clients in self.stats.snapshot.items():
+            received = sum(c['received_bytes'] for c in clients.values())
+            sent = sum(c['sent_bytes'] for c in clients.values())
+            servers_traffic[server_id] = {
+                "received_bytes": received,
+                "sent_bytes": sent,
+                "received": human_bytes(received),
+                "sent": human_bytes(sent),
+                "rate_down": sum(c['rate_down'] for c in clients.values()),
+                "rate_up": sum(c['rate_up'] for c in clients.values()),
+                "online": sum(c['online'] for c in clients.values()),
+                "clients": len(clients)
+            }
         return servers_traffic
+
+    def traffic_payload(self):
+        return {
+            'timestamp': time.time(),
+            'client_traffic': self.stats.snapshot,
+            'server_traffic': self.get_all_servers_traffic()
+        }
 
     def start_traffic_updates(self):
         """Start traffic updates using SocketIO background task"""
         def update_traffic():
             while True:
                 try:
-                    # Get client traffic
-                    all_client_traffic = {}
-                    for server in self.config['servers']:
-                        server_id = server['id']
-                        traffic = self.get_peer_traffic_for_server(server_id)
-                        if traffic:
-                            all_client_traffic[server_id] = traffic
-                    
-                    # Get server interface traffic
-                    server_interface_traffic = self.get_all_servers_traffic()
-                    
-                    # Send combined data in clean format
-                    if all_client_traffic or server_interface_traffic:
-                        socketio.emit('traffic_update', {
-                            'timestamp': time.time(),
-                            'client_traffic': all_client_traffic,
-                            'server_traffic': server_interface_traffic
-                        })
-                    
+                    self.stats.sample(self.config['servers'])
+                    socketio.emit('traffic_update', self.traffic_payload())
                 except Exception as e:
                     print(f"Traffic update error: {e}")
-                
+
                 socketio.sleep(self.traffic_update_interval)
-        
+
         socketio.start_background_task(update_traffic)
 
     def export_server(self, server_id):
@@ -1840,11 +1711,28 @@ PersistentKeepalive = 25
         return imported_servers
 
 amnezia_manager = AmneziaManager()
+update_checker = UpdateChecker()
+update_checker.start()
+
+def save_stats_and_exit(signum, frame):
+    """supervisord stops us with SIGTERM: keep the last minute of traffic counts"""
+    try:
+        amnezia_manager.stats.close(amnezia_manager.config['servers'])
+    finally:
+        os._exit(0)
+
+signal.signal(signal.SIGTERM, save_stats_and_exit)
+
+def asset_url(filename):
+    """Static URL that changes with the file, so browsers never run an outdated script"""
+    mtime = int(os.path.getmtime(os.path.join(STATIC_DIR, filename)))
+    return f"/static/{filename}?v={mtime}"
+
+app.jinja_env.globals['asset_url'] = asset_url
 
 # API Routes
 @app.route('/')
 def index():
-    print("Serving index.html")
     return render_template('index.html', version=APP_VERSION)
 
 # Explicit static file route to ensure they're served
@@ -2274,6 +2162,71 @@ def get_all_servers_traffic():
     traffic = amnezia_manager.get_all_servers_traffic()
     return jsonify(traffic)
 
+@app.route('/api/traffic/history')
+def get_traffic_history():
+    """Traffic per time step for the graphs, optionally for one server or client"""
+    range_name = request.args.get('range', '24h')
+    if range_name not in RANGES:
+        return jsonify({"error": f"range must be one of {', '.join(RANGES)}"}), 400
+    return jsonify(amnezia_manager.stats.history(
+        range_name, request.args.get('server_id'), request.args.get('client_id')))
+
+def find_client(server_id, client_id):
+    server = next((s for s in amnezia_manager.config['servers'] if s['id'] == server_id), None)
+    client = next((c for c in server['clients'] if c['id'] == client_id), None) if server else None
+    return server, client
+
+@app.route('/api/servers/<server_id>/clients/<client_id>/connection')
+def get_client_connection(server_id, client_id):
+    """Where a client connects from: address, provider and recent addresses"""
+    server, client = find_client(server_id, client_id)
+    if not client:
+        return jsonify({"error": "Client not found"}), 404
+    addresses = {}
+    rows = amnezia_manager.stats.endpoints(client_id)
+    for endpoint, first, last in rows:
+        ip, port = netinfo.split_endpoint(endpoint)
+        entry = addresses.setdefault(ip, {'ip': ip, 'ports': 0, 'first_seen': first, 'last_seen': last})
+        entry['ports'] += 1
+        entry['first_seen'] = min(entry['first_seen'], first)
+    if not rows:
+        return jsonify({'endpoint': '', 'addresses': [], 'shared_with': []})
+    ip = netinfo.split_endpoint(rows[0][0])[0]
+    names = {c['id']: c['name'] for s in amnezia_manager.config['servers'] for c in s['clients']}
+    shared = [names[cid] for clients in amnezia_manager.stats.snapshot.values() for cid, t in clients.items()
+              if cid != client_id and cid in names and t['online'] and netinfo.split_endpoint(t['endpoint'])[0] == ip]
+    return jsonify({
+        # Lookups wait for DNS, in a thread so that the page stays live meanwhile
+        **tpool.execute(netinfo.lookup, ip),
+        'endpoint': rows[0][0],
+        'addresses': list(addresses.values())[:20],
+        'shared_with': shared,
+    })
+
+@app.route('/api/servers/<server_id>/clients/<client_id>/connection/check', methods=['POST'])
+def check_client_connection(server_id, client_id):
+    """Measure the path to a connected client and look for CGNAT, takes about 6 seconds"""
+    server, client = find_client(server_id, client_id)
+    if not client:
+        return jsonify({"error": "Client not found"}), 404
+    now = amnezia_manager.stats.snapshot.get(server_id, {}).get(client_id)
+    if not now or not now['online'] or not now['endpoint']:
+        return jsonify({"error": "The client has to be online for this check"}), 409
+    ip, port = netinfo.split_endpoint(now['endpoint'])
+    try:
+        return jsonify(tpool.execute(netinfo.probe, ip, port, int(server['port']), client['client_ip'].split('/')[0], server['interface']))
+    except (OSError, RuntimeError) as e:
+        return jsonify({"error": f"The check failed: {e}"}), 500
+
+@app.route('/api/updates')
+def get_updates():
+    """AmneziaWG versions in this image and whether newer ones exist"""
+    return jsonify(update_checker.state)
+
+@app.route('/api/updates/check', methods=['POST'])
+def check_updates():
+    return jsonify(update_checker.check())
+
 @app.route('/status')
 def get_container_uptime():
     # Get the modification time of /proc/1/cmdline (container start time epoch)
@@ -2563,35 +2516,17 @@ def import_client_to_server_route(server_id):
 
 @socketio.on('connect')
 def handle_connect():
-    print(f"WebSocket connected from {request.remote_addr}")
-    
+    if not is_signed_in():
+        return False
     socketio.emit('status', {
-        'message': 'Connected to AmneziaWG Web UI',
         'public_ip': amnezia_manager.public_ip,
-        'nginx_port': NGINX_PORT,
-        'server_port': request.environ.get('SERVER_PORT', 'unknown'),
-        'client_port': request.environ.get('HTTP_X_FORWARDED_PORT', 'unknown')
-    })
-    
-    all_client_traffic = {}
-    for server in amnezia_manager.config['servers']:
-        server_id = server['id']
-        traffic = amnezia_manager.get_peer_traffic_for_server(server_id)
-        if traffic:
-            all_client_traffic[server_id] = traffic
-    
-    server_interface_traffic = amnezia_manager.get_all_servers_traffic()
-    
-    if all_client_traffic or server_interface_traffic:
-        socketio.emit('traffic_update', {
-            'timestamp': time.time(),
-            'client_traffic': all_client_traffic,
-            'server_traffic': server_interface_traffic
-        })
+        'nginx_port': NGINX_PORT
+    }, to=request.sid)
+    socketio.emit('traffic_update', amnezia_manager.traffic_payload(), to=request.sid)
 
 @socketio.on('disconnect')
 def handle_disconnect():
-    print(f"WebSocket disconnected from {request.remote_addr}")
+    pass
 
 if __name__ == '__main__':
     print(f"AmneziaWG Web UI starting...")

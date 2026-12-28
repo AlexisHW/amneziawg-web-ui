@@ -1,76 +1,77 @@
-# AmneziaWG Web UI
+# AmneziaWG Server
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/AlexisHW/amneziawg-web-ui/docker.yaml?branch=master&label=build)](https://github.com/AlexisHW/amneziawg-web-ui/actions/workflows/docker.yaml)
-[![GitHub Stars](https://img.shields.io/github/stars/AlexisHW/amneziawg-web-ui?style=social)](https://github.com/AlexisHW/amneziawg-web-ui)
+A web panel for running AmneziaWG VPN servers in one Docker container: create servers, hand out configs as QR codes, and see who is online and how much they use.
 
-A comprehensive web-based management interface for AmneziaWG VPN servers. This service provides an easy-to-use web UI to create, manage, and monitor WireGuard VPN servers with AmneziaWG's advanced obfuscation features.
-All server configuration is done via web interface or via API endpoints. Providing env variables at docker startup is supported but doesn't make much sense: all settings can be overridden via web interface except for NGINX_PORT.
+This is a fork of [AlexisHW/amneziawg-web-ui](https://github.com/AlexisHW/amneziawg-web-ui), which it owes its whole foundation to. It opens the data of that panel as it is.
 
-<img src="screenshot2.png" alt="Web UI screenshot" width="50%"/>
-<img src="screenshot.png" alt="Web UI screenshot" width="50%"/>
+<img src="docs/desktop.jpg" alt="The panel on a desktop: summary, traffic graph and servers" width="70%"/>
 
-> [!TIP]
-> For project description in **Russian** please refer to [author blog page](https://itprospb.ru/2025/11/web-ui-dlya-upravleniya-serverom-amneziawg/).
+<img src="docs/phone.jpg" alt="The client list on a phone, dark theme" width="24%"/> <img src="docs/connection.jpg" alt="Details of one client with its connection check" width="60%"/>
 
-## 🚀 Features
+The screenshots show demo data.
 
-*   **Web-based Management**: Intuitive UI for managing VPN servers and clients
-*   **AmneziaWG Integration**: Full support for AmneziaWG's obfuscation features
-*   **Client Management**: Generate and download client configurations. Suspend and reactivate clients on live server.
-*   **Real-time Monitoring**: Live server status and connection monitoring
-*   **Auto-start**: Automatic server startup on container restart
-*   **IPTables Automation**: Automatic firewall configuration
-*   **Custom values**: MTU and other connection settings can be customized
-*   **QR code**: Client can be viewed, copied and downloaded via text, file or QR code
-*   **Config view**: Both servers' and clients' configs can be viewed directly from UI
-*   **Auto SSL support**: Automatic SSL cert deployment with certbot
-*   **AWG 1.5, 2.0, 3.1 support**: I1-I5 and S3-S4 values can be customized
-*   **Client data**: Clients' traffic, last handshake and IP are displayed and auto-refreshed
+## What this fork adds
 
-## 🏗️ Architecture
+*   **Online status**: a client counts as online when it sent something in the last 2 minutes. Clients send a keepalive every 25 seconds, so this is more reliable than the handshake time.
+*   **Traffic from the client's side**: download is what the client downloaded.
+*   **Traffic that survives restarts**: totals and history are kept in `traffic.db` in the data folder, with graphs for an hour, a day, a week and a month, per server and per client.
+*   **Connection details**: address, provider, recent addresses, latency, device guess and a [CGNAT check](#connection-check).
+*   **Sign-in page** that remembers you for 90 days instead of the browser's password prompt.
+*   **Works on phones**, light and dark theme, nothing loaded from other sites.
+*   **AmneziaWG updates**: the panel tells you when a new amneziawg-go or amneziawg-tools version is out and what changed. `./update.sh` installs it, and goes back to the previous version if the new one does not start.
 
-### Components
+From the original panel: AWG 1.5, 2.0, 3.1 and plain WireGuard, all obfuscation parameters, suspending clients (also on a date), import and export, Let's Encrypt certificates, access limited by IP address, automatic iptables rules.
 
-**Flask Backend** (`app.py`)
+## Install
 
-*   RESTful API for server management
-*   WebSocket support for real-time updates
-*   AmneziaWG configuration generation
-*   Client config management
+> [!IMPORTANT]
+> Remove `amneziawg-linux-kernel-module` from the host first. This panel brings its own AmneziaWG.
 
-**Vue.js Frontend** (`static/js/app.js`)
-
-*   Responsive web interface
-*   Real-time status updates
-*   Form validation and error handling
-
-**Nginx** (`config/nginx/default.conf`)
-
-*   Reverse proxy for Flask application
-*   Static file serving
-*   WebSocket proxy support
-
-**Supervisor** (`config/supervisord.conf`)
-
-*   Process management
-*   Automatic service restart
-*   Log management
-
-### Directory Structure
-
+```bash
+git clone https://github.com/teloid/amneziawg-server.git
+cd amneziawg-server
+cp .env.example .env      # set NGINX_PASSWORD and the ports
+./update.sh
 ```
-/app/web-ui/
-├── app.py # Flask application
-├── templates/
-│ └── index.html # Main web interface
-└── static/
-├── js/
-│ └── app.js # Frontend JavaScript
-└── css/
-└── style.css # Custom styles
+
+This builds the image and starts it with Docker Compose, which takes a few minutes the first time. The panel is then at `http://<server>:8080`. Forward the VPN's UDP port on your router.
+
+**Coming from amneziawg-web-ui:** stop and remove the old container, set `DATA_DIR` in `.env` to the folder it had mounted at `/etc/amnezia`, use the same ports, and run `./update.sh`. Servers, keys and client configs stay as they are. The old panel kept no traffic history, so counting starts from zero.
+
+## Update
+
+```bash
+./update.sh --check       # only show what is new
+./update.sh
 ```
+
+It gets the newest panel code and the newest AmneziaWG 3.x, builds, restarts, and waits until the panel is healthy. Clients reconnect by themselves within about a minute. A new major version of AmneziaWG is only mentioned, not installed, because it may change the protocol.
+
+## Connection check
+
+"Check connection" in a client's details takes about 6 seconds and needs the client to be online.
+
+**CGNAT.** The server cannot see this directly, so it is measured. Small packets with a rising hop limit follow the client's own connection inwards. If another router answers from *behind* the public address, that address does not belong to the client's router. The delay between the two tells whether the first one is at the provider (CGNAT) or in the same home (two routers in a row). Some networks answer no probes, then the result is "Can't tell". The evidence is shown with every result.
+
+**Device.** Windows, Apple and Android/Linux open TCP connections with differently arranged headers. An iPhone and a Mac look the same, and so do Android and Linux, so this is a best guess. Only these headers are looked at, only during the check.
+
+**Provider and host name** come from DNS, through Team Cymru's public service and the address's own reverse name. The provider query leaves out the last part of the address. `IP_LOOKUP=false` turns both off.
 
 ## 🔧 API Endpoints
+
+Scripts can keep using basic auth, for example `curl -u admin:password http://server:8080/api/servers`.
+
+### Traffic, connections and updates
+
+`GET /api/servers/{server_id}/traffic`: per client `online`, `last_seen`, `endpoint`, `received_bytes`, `sent_bytes`, `rate_down`, `rate_up`. All from the client's side, **the opposite of the original panel**.
+
+`GET /api/traffic/history?range=1h|24h|7d|30d`: bytes per time step, optionally with `server_id` or `client_id`
+
+`GET /api/servers/{server_id}/clients/{client_id}/connection`: address, provider, recent addresses
+
+`POST /api/servers/{server_id}/clients/{client_id}/connection/check`: CGNAT, latency and device
+
+`GET /api/updates`, `POST /api/updates/check`: AmneziaWG versions
 
 ### Server Management
 
@@ -193,21 +194,18 @@ Content-Type: application/json
 
 ## 🐳 Docker Deployment
 
-Official docker image repository: https://hub.docker.com/r/alexishw/amneziawg-web-ui
-> [!IMPORTANT]
-> You have to delete `amneziawg-linux-kernel-module` from host before installation of this panel.
-
-| Image | Version | Size | Pulls |
-| :--- | :--- | :--- | :--- |
-| **amneziawg-web-ui** | ![Version](https://img.shields.io/docker/v/alexishw/amneziawg-web-ui?label=version) | ![Size](https://img.shields.io/docker/image-size/alexishw/amneziawg-web-ui?label=size) | ![Pulls](https://img.shields.io/docker/pulls/alexishw/amneziawg-web-ui?label=pulls) |
+`docker-compose.yml` reads the settings from `.env`. For anything beyond them, such as HTTPS, more ports or the variables below, add a `docker-compose.override.yml`; git ignores it.
 
 ### Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `NGINX_PORT` | `80` | External port for web interface |
-| `NGINX_USER` | `admin` | Username for basic auth in the app |
-| `NGINX_PASSWORD` | `changeme` | Password for basic auth in the app |
+| `NGINX_USER` | `admin` | User name for signing in |
+| `NGINX_PASSWORD` | `changeme` | Password for signing in. Changing it signs everyone out. |
+| `SESSION_DAYS` | `90` | Days until the panel asks for the password again |
+| `UPDATE_CHECK` | `true` | Look for new AmneziaWG versions on GitHub once a day |
+| `IP_LOOKUP` | `true` | Look up provider and host name of client addresses over DNS |
 | `AUTO_START_SERVERS` | `true` | Auto-start servers on container startup |
 | `WEB_UI_HOST` | `127.0.0.1` | Bind address of the internal web UI (port 5000). ONLY change it when running `app.py` without the bundled nginx; a non-loopback address is reachable by VPN clients, so set `WEB_UI_ALLOWED_SUBNETS` too. Make sure if you use 0.0.0.0, still don't publish port 5000 at 0.0.0.0: use a narrow range limited to the interface/subnet(s) on te same host or inside your local network! |
 | `WEB_UI_ALLOWED_SUBNETS` | `-` | Comma-separated subnets (e.g. `10.88.0.0/16`) allowed to reach the internal web UI; others get 403. Don't use 127.0.0.1/32 because VPN clients in the same container will pass through. Unset allows any source. |
@@ -218,41 +216,11 @@ Official docker image repository: https://hub.docker.com/r/alexishw/amneziawg-we
 | `SSL_EMAIL` | `-` | Email used to register Let's encrypt account
 | `SSL_DOMAIN` | `-` | Domain used for SSL cert generation by certbot
 | `IP_LIST` | `-` | A list of IP addresses or IP ranges to allow connections from.
-| `ENABLE_443_STUB` | `false` | Serve a static HTTPS stub page on TCP port 443. Public and not covered by basic auth or `IP_LIST`; see [Static HTTPS stub on port 443](#static-https-stub-on-port-443).
-
-### Docker Compose Example (without SSL support)
-
-```yaml
-services:
-  amnezia-web-ui:
-    image: alexishw/amneziawg-web-ui:master
-    container_name: amnezia-web-ui
-    ports:
-      - "8080:8080/tcp"
-      - "51820:51820/udp"
-    environment:
-      - NGINX_PORT=8080
-      - AUTO_START_SERVERS=true
-      - DEFAULT_MTU=1280
-    volumes:
-      - amnezia-data:/etc/amnezia
-    cap_add:
-      - NET_ADMIN
-      - SYS_MODULE
-    devices:
-      - /dev/net/tun
-    sysctls:
-      - net.ipv4.ip_forward=1
-      - net.ipv4.conf.all.src_valid_mark=1
-      - net.ipv6.conf.all.disable_ipv6=0
-      - net.ipv6.conf.all.forwarding=1
-      - net.ipv6.conf.default.forwarding=1
-    restart: unless-stopped
-volumes:
- amnezia-data:
-```
+| `ENABLE_443_STUB` | `false` | Serve a static HTTPS stub page on TCP port 443. Public and not covered by the sign-in or `IP_LIST`; see [Static HTTPS stub on port 443](#static-https-stub-on-port-443).
 
 ### Docker Run Example (with SSL support)
+
+Build the image first with `docker build -t amneziawg-server .`
 
 ```bash
 docker run -d \
@@ -267,7 +235,7 @@ docker run -d \
   -p 9090:9090 \
   -p 51821:51821/udp \
   -e NGINX_PORT=9090 \
-  -e NGINX_PASSWORD=1234
+  -e NGINX_PASSWORD=1234 \
   -e AUTO_START_SERVERS=false \
   -e DEFAULT_MTU=1420 \
   -e DEFAULT_SUBNET=10.8.0.0/24 \
@@ -277,7 +245,7 @@ docker run -d \
   -e SSL_DOMAIN="your.domain.com" \
   -v amnezia-data:/etc/amnezia \
   -v ssl:/etc/letsencrypt \
-  alexishw/amneziawg-web-ui:master
+  amneziawg-server:latest
 ```
 
 ## Web UI behind reverse proxy
@@ -431,24 +399,24 @@ AmneziaWG supports advanced traffic obfuscation to bypass censorship and DPI (De
 
 ### Export configuration via API
 
-`curl -sS -o "awg-backup-$(date +%Y%m%d-%H%M%S).json" http://localhost/api/export/all`
+`curl -sS -u admin:password -o "awg-backup-$(date +%Y%m%d-%H%M%S).json" http://localhost/api/export/all`
 
 ```SERVER_ID="a1b2c3"
-curl -sS -o "awg-server-${SERVER_ID}.json" "http://localhost/api/servers/${SERVER_ID}/export"
+curl -sS -u admin:password -o "awg-server-${SERVER_ID}.json" "http://localhost/api/servers/${SERVER_ID}/export"
 ```
 
 ```SERVER_ID="a1b2c3"
 CLIENT_ID="d4e5f6"
-curl -sS -o "awg-client-${CLIENT_ID}.json" "http://localhost/api/servers/${SERVER_ID}/clients/${CLIENT_ID}/export"
+curl -sS -u admin:password -o "awg-client-${CLIENT_ID}.json" "http://localhost/api/servers/${SERVER_ID}/clients/${CLIENT_ID}/export"
 ```
 
 ### Restore from backup
-`curl -sS -X POST http://localhost/api/import -F "file=@awg-backup-20260927-120000.json"`
+`curl -sS -u admin:password -X POST http://localhost/api/import -F "file=@awg-backup-20260927-120000.json"`
 
-`curl -sS -X POST http://localhost/api/import -F "file=@awg-server-a1b2c3.json"`
+`curl -sS -u admin:password -X POST http://localhost/api/import -F "file=@awg-server-a1b2c3.json"`
 
 ```TARGET_SERVER_ID="a1b2c3"
-curl -sS -X POST "http://localhost/api/import/client/${TARGET_SERVER_ID}" -F "file=@awg-client-d4e5f6.json"
+curl -sS -u admin:password -X POST "http://localhost/api/import/client/${TARGET_SERVER_ID}" -F "file=@awg-client-d4e5f6.json"
 ```
 
 ### Backup configuration directory
@@ -459,39 +427,23 @@ curl -sS -X POST "http://localhost/api/import/client/${TARGET_SERVER_ID}" -F "fi
 
 ### Check serv status
 
-`curl http://localhost/api/system/status`
+`curl -u admin:password http://localhost/api/system/status`
 
 ### Test iptables configuration
 
-`curl "http://localhost/api/system/iptables-test?server_id=wg_abc123"`
-
-# Version upgrade
-To upgrade docker container to a newer version you need to stop and remove the existing container.
-```
-docker stop awg; docker rm awg
-docker run <all option you need> alexishw/amneziawg-ui:<latest tag>
-```
-> Take a note that all your app config is preserved if you mount the same host folder from the old container into a new one.
-
-If you use master tag, then you need to pull latest sha of this tag first.
-```
-docker pull alexishw/amneziawg-ui:master
-docker stop awg; docker rm awg
-docker run <all option you need> alexishw/amneziawg-ui:master
-```
+`curl -u admin:password "http://localhost/api/system/iptables-test?server_id=wg_abc123"`
 
 # Security
-The app is exposed directly on 80 or custom port with basic authentication.
 
-> [!IMPORTANT]
-> I strongly recommend protecting endpoints with firewall and/or nginx authentication.
-> Basic auth alone is not strong enough and can be bruteforced.
+*   Sign-in uses a signed cookie that scripts on the page cannot read, and after 10 wrong passwords an address has to wait 5 minutes.
+*   The password travels unencrypted over plain HTTP. If the panel is reachable from the internet, enable HTTPS (`SSL_EMAIL`, `SSL_DOMAIN`) or put it behind a proxy that has it, and consider `IP_LIST`.
+*   The default password is `changeme`. Change it.
+*   The data folder holds all private keys. Keep its backups safe.
 
-By default, docker image is built with user `admin` and password `changeme`. To change the default behavior you need to provide with docker envs `NGINX_USER` and `NGINX_PASSWORD`.
+# Development
 
-I recommend enabling IP limitation together with other protection methods (see section `Protection by IP address` above).
+```bash
+python3 -m unittest discover tests
+```
 
-# Support
-The NO support provided as well as no regular updates are planned. Found issues can be fixed if free time permits.
-
-From Russia with L❤️VE
+The fork's features are in `web-ui/stats.py` (traffic), `netinfo.py` (connections), `auth.py` (sign-in) and `updates.py`, with small hooks in `app.py`, so changes from the original stay easy to merge.

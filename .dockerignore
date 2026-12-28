@@ -1,0 +1,8 @@
+.git
+.github
+.env
+data
+tests
+**/__pycache__
+*.png
+!web-ui/**/*.png

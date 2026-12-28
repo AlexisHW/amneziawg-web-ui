@@ -1,4 +1,21 @@
 # CHANGELOG
+## Version 2.0.0
+First version of the [teloid/amneziawg-server](https://github.com/teloid/amneziawg-server) fork, based on 1.10.1.
+
+### New Features
+- Online status per client and server.
+- Traffic totals and history are stored and survive restarts. Graphs for 1 hour, 24 hours, 7 days and 30 days, and current speeds.
+- Client details with address, provider, recent addresses, and a check for CGNAT, latency and device type.
+- Sign-in page that stays signed in for 90 days (`SESSION_DAYS`) instead of the browser's password prompt. Basic auth still works for scripts.
+- The panel reports new amneziawg-go and amneziawg-tools versions. `update.sh` installs them and rolls back if the panel does not come up.
+- New interface with light and dark theme that works on phones. It no longer loads anything from other sites.
+- `docker-compose.yml` with settings in `.env`.
+
+### Changed
+- **Received and sent are now from the client's side**, in the panel and in the API.
+- amneziawg-go v3.1.20261221 and amneziawg-tools v3.1.20260812. The versions are pinned, so a build is repeatable.
+- Live updates over the websocket now require being signed in.
+
 ## Version 1.10.1
 ### New Features
 - Added an optional static HTTPS stub page on TCP port 443, enabled with `ENABLE_443_STUB=true` (check [README.md](README.md)).

@@ -32,7 +32,10 @@ fi
 
 : "${NGINX_USER:=admin}"
 : "${NGINX_PASSWORD:=changeme}"
-htpasswd -bc /etc/nginx/.htpasswd "$NGINX_USER" "$NGINX_PASSWORD"
+export NGINX_USER NGINX_PASSWORD
+if [ "$NGINX_PASSWORD" = "changeme" ]; then
+    echo "WARNING: using the default password, set NGINX_PASSWORD"
+fi
 
 STUB_CONFIG_FILE="/etc/nginx/http.d/stub.conf"
 STUB_TEMPLATE_FILE="/etc/nginx/http.d/stub.conf.template"
